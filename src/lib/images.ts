@@ -97,7 +97,7 @@ export const IMAGES = {
   prescriptionBottles: "/images/prescription-bottles-doctor-writing.jpg",
   doctorWatchingLaptop: "/images/doctor-watching-laptop.jpg",
   courtroomInterior: "/images/courtroom-interior.jpg",
-  craigAbout: "/images/craig-navy-blazer-diploma-office.jpg",
+  craigAbout: "/images/craig-navy-sweater-law-library.jpg",
   craigPinstripe: "/images/craig-pinstripe-suit-arms-crossed.jpg",
   craigBlazerOffice: "/images/craig-navy-blazer-office-windows.jpg",
   craigBlazerCornerOffice: "/images/craig-navy-blazer-corner-office.jpg",
