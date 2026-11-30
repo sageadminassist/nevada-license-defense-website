@@ -69,7 +69,7 @@ function AboutPage() {
 
       <Section>
         <div className="grid grid-cols-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-10 items-center max-w-5xl mx-auto">
-          <img src={IMAGES.craig} alt="Attorney Craig K. Perry" className="w-full h-[480px] rounded-lg object-cover object-[50%_20%] shadow-md" />
+          <img src={IMAGES.craigAbout} alt="Attorney Craig K. Perry" className="w-full h-[480px] rounded-lg object-cover object-[50%_20%] shadow-md" />
           <div className="space-y-4 text-gray-700">
             <h2 className="text-3xl font-bold text-dark-blue">Craig K. Perry, Attorney at Law</h2>
             <p className="text-lg">Craig is a career trial attorney with 37 years of practice, all of it in Nevada, and the founder of Craig K. Perry &amp; Associates in Las Vegas.</p>
