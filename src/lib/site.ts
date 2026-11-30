@@ -9,7 +9,7 @@ export const SITE = {
   location: "Las Vegas, Nevada",
   serviceArea: "Serving Las Vegas, Reno, Carson City, and all of Nevada",
   consultation:
-    "Your first consultation is always free — a 30–45 minute call to review your situation. In-person and secure Zoom meetings available.",
+    "Your first consultation is always free — a 30–45 minute call to review your situation. Secure Zoom meetings available.",
   mycaseUrl: "https://ckpa.mycase.com",
 } as const;
 
