@@ -52,7 +52,7 @@ function nld_migrate(PDO $db) {
     $db->exec('CREATE INDEX IF NOT EXISTS lr_lead ON lead_replies(lead_id)');
     if ($v >= 1) $db->exec('PRAGMA user_version = 2');
   }
-  if ($v >= 1) { nld_migrate_v3($db, $v); return; }
+  if ($v >= 1) return;
   $db->exec('CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
   $db->exec('CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -84,86 +84,6 @@ function nld_migrate(PDO $db) {
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, who TEXT NOT NULL, ok INTEGER NOT NULL)');
   $db->exec('CREATE INDEX IF NOT EXISTS la_ts ON login_attempts(ts)');
   $db->exec('PRAGMA user_version = 1');
-  nld_migrate_v3($db, 0);
-}
-/** v3: chat questions the assistant could not answer. Replies can go to the chat window, and we note when the visitor's chat last checked in. */
-function nld_migrate_v3(PDO $db, $v) {
-  if ($v >= 3) return;
-  foreach ([
-    "ALTER TABLE lead_replies ADD COLUMN via TEXT NOT NULL DEFAULT 'email'",
-    'ALTER TABLE leads ADD COLUMN chat_seen INTEGER NOT NULL DEFAULT 0',
-  ] as $sql) {
-    try { $db->exec($sql); } catch (Throwable $e) { /* column already there */ }
-  }
-  if ($v >= 2) $db->exec('PRAGMA user_version = 3');
-}
-
-/** Unguessable ticket for one chat question, so only that visitor's browser can add an email or read replies. */
-function nld_question_token($id) {
-  return substr(hash_hmac('sha256', 'chat-question|' . (int) $id, nld_secret()), 0, 32);
-}
-function nld_mail_office($subject, $body, $replyTo = '') {
-  $from = 'info@nevadalicensedefense.com';
-  $headers = ['From: Nevada License Defense Website <' . $from . '>', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8'];
-  if ($replyTo !== '') $headers[] = 'Reply-To: ' . $replyTo;
-  return @mail($from, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, implode("\r\n", $headers), '-f' . $from);
-}
-function nld_admin_lead_link($id) {
-  $host = preg_replace('/[^A-Za-z0-9.\-]/', '', preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? '')));
-  return 'https://' . ($host !== '' ? $host : 'nevadalicensedefense.com') . '/admin/?p=leads&id=' . (int) $id;
-}
-/**
- * A chat question the assistant had no answer for: save it to the leads inbox and email the office.
- * Returns ['id' => int, 'token' => string], or null when it could not be saved.
- */
-function nld_forward_question($question, $page, $sid) {
-  $db = nld_db();
-  if (!$db) return null;
-  $question = trim(mb_substr((string) $question, 0, 400));
-  if ($question === '') return null;
-  try {
-    $src = ['source' => '', 'medium' => '', 'campaign' => '', 'path' => '', 'device' => ''];
-    $sid = preg_replace('/[^A-Za-z0-9]/', '', mb_substr((string) $sid, 0, 32));
-    if ($sid !== '') {
-      $st = $db->prepare('SELECT source, medium, campaign, path, device FROM events WHERE session = ? ORDER BY id ASC LIMIT 1');
-      $st->execute([$sid]);
-      $row = $st->fetch();
-      if ($row) $src = $row;
-    }
-    if ($src['device'] === '') $src['device'] = nld_parse_ua($_SERVER['HTTP_USER_AGENT'] ?? '')[0];
-    $page = nld_str($page, 300);
-    $db->prepare('INSERT INTO leads (ts, day, kind, name, message, page, source, medium, campaign, landing, device, chat_seen)
-                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-      ->execute([time(), date('Y-m-d'), 'question', 'Website visitor', $question, $page,
-        $src['source'], $src['medium'], $src['campaign'], $src['path'], $src['device'], time()]);
-    $id = (int) $db->lastInsertId();
-    $sent = nld_mail_office("Website question the assistant could not answer (#$id)",
-      "A visitor asked the Ask a Question assistant something it had no answer for:\n\n"
-      . $question . "\n\n"
-      . "The visitor was asked for an email address. If they leave one, a second message follows.\n"
-      . "To answer, open it in the admin inbox. If the visitor still has the chat open, your reply appears there:\n"
-      . nld_admin_lead_link($id) . "\n\n"
-      . "--\nSent from: " . ($page !== '' ? $page : 'website') . "\nTime: " . date('Y-m-d g:i a') . " Pacific\n");
-    $db->prepare('UPDATE leads SET mail_ok = ? WHERE id = ?')->execute([$sent ? 1 : 0, $id]);
-    return ['id' => $id, 'token' => nld_question_token($id)];
-  } catch (Throwable $e) {
-    error_log('nld question save: ' . $e->getMessage());
-    return null;
-  }
-}
-/** Shared small rate limiter: at most $max hits per $window seconds for one file. */
-function nld_hits_ok($file, $window, $max) {
-  $now = time();
-  $hits = [];
-  if (is_file($file)) {
-    foreach (explode("\n", (string) @file_get_contents($file)) as $t) {
-      if ((int) $t > $now - $window) $hits[] = (int) $t;
-    }
-  }
-  if (count($hits) >= $max) return false;
-  $hits[] = $now;
-  @file_put_contents($file, implode("\n", $hits), LOCK_EX);
-  return true;
 }
 
 function nld_setting($k, $default = null) {

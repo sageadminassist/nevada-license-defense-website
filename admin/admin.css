@@ -200,7 +200,3 @@ body.auth { background: var(--blue); display: grid; place-items: center; min-hei
   .reader .back { display: block; }
   .ractions form { margin-left: 0; }
 }
-
-/* chat questions: visitor still in the chat */
-.tag.live { background:#dcfce7; color:#166534; }
-.livebar { background:#dcfce7; border-left:4px solid #16a34a; color:#14532d; padding:10px 14px; border-radius:6px; margin:12px 0; }
