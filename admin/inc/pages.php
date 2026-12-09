@@ -194,12 +194,12 @@ function page_search(array $r) {
 
 /* ---------------- leads ---------------- */
 function leads_table(array $rows) {
-  if (!$rows) return '<p class="empty">No leads yet. Every consultation or appointment form sent on the website appears here.</p>';
+  if (!$rows) return '<p class="empty">No leads yet. Every consultation or appointment form sent on the website appears here, and so does any chat question the assistant could not answer.</p>';
   $o = '<div class="scroll"><table class="t leads"><thead><tr><th>Received</th><th>Name</th><th>Type</th><th>Contact</th><th>License / board</th><th>Came from</th><th>Status</th></tr></thead><tbody>';
   foreach ($rows as $l) {
     $o .= '<tr class="' . ($l['status'] === 'new' ? 'isnew' : '') . '"><td class="nowrap">' . h(when($l['ts'])) . '</td>'
       . '<td><a class="strong" href="?p=leads&amp;id=' . (int) $l['id'] . '">' . h($l['name']) . '</a></td>'
-      . '<td>' . ($l['kind'] === 'appointment' ? 'Appointment' : 'Consultation') . '</td>'
+      . '<td>' . ($l['kind'] === 'appointment' ? 'Appointment' : ($l['kind'] === 'question' ? 'Chat question' : 'Consultation')) . '</td>'
       . '<td>' . h($l['phone']) . ($l['phone'] && $l['email'] ? '<br>' : '') . h($l['email']) . '</td>'
       . '<td>' . h($l['license']) . '</td><td>' . h($l['source'] ?: 'Unknown') . '</td>'
       . '<td><span class="tag ' . ($l['status'] === 'new' ? 'new' : 'ok') . '">' . ($l['status'] === 'new' ? '● New' : '✓ Handled') . '</span>'
@@ -219,7 +219,9 @@ function leads_filter() {
   }
   return [$where, $args, $status, $q];
 }
-function lead_kind(array $l) { return $l['kind'] === 'appointment' ? 'Appointment request' : 'Free consultation request'; }
+function lead_kind(array $l) { return $l['kind'] === 'appointment' ? 'Appointment request' : ($l['kind'] === 'question' ? 'Chat question the assistant could not answer' : 'Free consultation request'); }
+/** True while the visitor's chat window has checked in during the last 45 seconds. */
+function chat_open(array $l) { return $l['kind'] === 'question' && (int) ($l['chat_seen'] ?? 0) > time() - 45; }
 function lead_short_when($ts) { return date('Y-m-d', (int) $ts) === date('Y-m-d') ? date('g:i a', (int) $ts) : date(date('Y', (int) $ts) === date('Y') ? 'M j' : 'M j, Y', (int) $ts); }
 function lead_url($id, $p = 'leads') {
   $pg = max(1, (int) ($_GET['pg'] ?? 1));
@@ -297,6 +299,7 @@ function page_leads(array $r) {
       . '<span class="mi-top"><b>' . h($l['name']) . '</b><time>' . h(lead_short_when($l['ts'])) . '</time></span>'
       . '<span class="mi-sub">' . h(lead_kind($l) . ($l['license'] !== '' ? ' · ' . $l['license'] : '')) . '</span>'
       . '<span class="mi-snip">' . h($snip !== '' ? mb_substr($snip, 0, 140) : 'No message written') . '</span>'
+      . (chat_open($l) ? '<span class="tag live">● Chat open now</span>' : '')
       . ($l['mail_ok'] ? '' : '<span class="tag bad">✕ Not emailed to office</span>') . '</a>';
   }
   echo '</div><div class="mfoot">';
@@ -323,11 +326,17 @@ function page_leads(array $r) {
       . ($l['email'] !== '' && $l['phone'] !== '' ? ' · ' : '') . ($l['phone'] !== '' ? '<a href="tel:' . h($tel) . '">' . h($l['phone']) . '</a>' : '') . '</p></div>'
       . '<time>' . h(when($l['ts'])) . ' Pacific</time></header>';
     echo '<div class="ractions">'
-      . ($l['email'] !== '' ? '<a class="btn small" href="#reply">Reply by email</a>' : '')
+      . ($l['email'] !== '' || $l['kind'] === 'question' ? '<a class="btn small" href="#reply">' . ($l['kind'] === 'question' ? 'Reply' : 'Reply by email') . '</a>' : '')
       . ($l['phone'] !== '' ? '<a class="btn small ghost" href="tel:' . h($tel) . '">Call ' . h($l['phone']) . '</a>' : '')
       . '<form method="post" action="' . $act . '">' . csrf_field()
       . ($l['status'] === 'new' ? '<button class="btn small gold" name="do" value="done">Mark handled</button>' : '<button class="btn small ghost" name="do" value="reopen">Mark as new again</button>') . '</form></div>';
     if (!$l['mail_ok']) echo '<p class="warn">The notification email for this request could not be sent to the office. This copy is the only one.</p>';
+    if ($l['kind'] === 'question') {
+      echo chat_open($l)
+        ? '<p class="livebar"><b>● The visitor still has the chat open.</b> A reply sent now appears in their chat window within about 15 seconds.</p>'
+        : '<p class="note">The visitor\'s chat window is closed' . ((int) ($l['chat_seen'] ?? 0) ? ' (last seen ' . h(when($l['chat_seen'])) . ')' : '') . '. '
+          . ($l['email'] !== '' ? 'A reply goes to their email.' : 'They left no email address, so a reply is unlikely to reach them.') . '</p>';
+    }
     echo '<div class="rbody">' . ($l['message'] !== '' ? nl2br(h($l['message'])) : '<em>No message written.</em>') . '</div>';
     echo '<dl class="rkv">'
       . ($l['kind'] === 'appointment' ? $kv('Preferred time', h($l['pref_when'] ?: '–')) : '')
@@ -338,22 +347,28 @@ function page_leads(array $r) {
       . ($l['handled_at'] ? $kv('Handled on', h(when($l['handled_at']))) : '') . '</dl>';
     $replies = q_all('SELECT * FROM lead_replies WHERE lead_id = ? ORDER BY id', [$lid]);
     foreach ($replies as $rp) {
-      echo '<div class="rsent' . ($rp['ok'] ? '' : ' failed') . '"><p class="rsent-h"><b>' . ($rp['ok'] ? 'Reply sent' : '✕ Reply could NOT be sent') . '</b> to ' . h($l['email']) . ' · ' . h(when($rp['ts'])) . '</p>'
+      $via = (string) ($rp['via'] ?? 'email');
+      $where = $via === 'chat' ? 'to the chat window' : ($via === 'both' ? 'to the chat window and to ' . h($l['email']) : 'to ' . h($l['email']));
+      echo '<div class="rsent' . ($rp['ok'] ? '' : ' failed') . '"><p class="rsent-h"><b>' . ($rp['ok'] ? 'Reply sent' : '✕ Email could NOT be sent') . '</b> ' . $where . ' · ' . h(when($rp['ts'])) . '</p>'
         . '<p class="rsent-s">' . h($rp['subject']) . '</p><div class="rsent-b">' . nl2br(h($rp['body'])) . '</div></div>';
     }
-    if ($l['email'] !== '') {
+    if ($l['email'] !== '' || $l['kind'] === 'question') {
+      $isQ = $l['kind'] === 'question';
       $draft = (string) ($_SESSION['reply_draft'][$lid] ?? '');
       unset($_SESSION['reply_draft'][$lid]);
-      if ($draft === '') $draft = 'Hello ' . $first . ",\n\n";
+      if ($draft === '') $draft = $isQ ? '' : 'Hello ' . $first . ",\n\n";
       echo '<form method="post" action="' . $act . '" class="rreply" id="reply">' . csrf_field()
-        . '<h3>' . ($replies ? 'Send another reply' : 'Reply by email') . '</h3>'
-        . '<p class="note">Sent from info@nevadalicensedefense.com to <b>' . h($l['email']) . '</b>. Their answer goes to the office mailbox, and the office mailbox gets a copy of what you send.</p>'
-        . '<label class="block">Subject<input type="text" name="subject" maxlength="150" required value="Your request to Nevada License Defense"></label>'
+        . '<h3>' . ($replies ? 'Send another reply' : ($isQ ? 'Reply to this question' : 'Reply by email')) . '</h3>'
+        . ($isQ ? '<p class="note">Your reply is shown in the visitor\'s chat window' . (chat_open($l) ? ', which is open now' : ' if they open it again today') . '. Keep it to general information: the chat is not a private attorney-client channel.</p>' : '')
+        . ($l['email'] !== ''
+          ? '<p class="note">' . ($isQ ? 'It is also emailed' : 'Sent') . ' from info@nevadalicensedefense.com to <b>' . h($l['email']) . '</b>. Their answer goes to the office mailbox, and the office mailbox gets a copy of what you send.</p>'
+          : '<p class="note">No email address was left, so nothing is emailed.</p>')
+        . '<label class="block">Subject<input type="text" name="subject" maxlength="150" required value="' . ($isQ ? 'Your question to Nevada License Defense' : 'Your request to Nevada License Defense') . '"></label>'
         . '<label class="block">Message<textarea name="body" rows="9" maxlength="10000" required>' . h($draft) . '</textarea></label>'
-        . '<div class="sigprev"><p class="note">This signature is added under your message automatically. <a href="?p=settings#signature">Change the name on it</a></p><div class="sigbox">' . sig_html() . '</div></div>'
+        . ($l['email'] === '' ? '' : '<div class="sigprev"><p class="note">This signature is added under ' . ($isQ ? 'the emailed copy' : 'your message') . ' automatically. <a href="?p=settings#signature">Change the name on it</a></p><div class="sigbox">' . sig_html() . '</div></div>')
         . '<div class="row"><button class="btn" name="do" value="reply">Send reply</button>'
         . ($l['status'] === 'new' ? '<label class="chk"><input type="checkbox" name="mark" value="1" checked> Mark handled after sending</label>' : '')
-        . '<a class="small" href="' . h($mailto) . '">Use my own mail program instead</a></div></form>';
+        . ($l['email'] !== '' ? '<a class="small" href="' . h($mailto) . '">Use my own mail program instead</a>' : '') . '</div></form>';
     }
     echo '<form method="post" action="' . $act . '" class="rnotes">' . csrf_field()
       . '<label class="block">Private notes (only visible here)<textarea name="notes" rows="4" maxlength="5000">' . h($l['notes']) . '</textarea></label>'
@@ -441,13 +456,19 @@ function handle_post($p) {
       $to = trim((string) $rows[0]['email']);
       $subject = trim(preg_replace('/[\r\n]+/', ' ', mb_substr((string) ($_POST['subject'] ?? ''), 0, 150)));
       $body = trim(str_replace(["\r\n", "\r"], "\n", mb_substr((string) ($_POST['body'] ?? ''), 0, 10000)));
-      if (!filter_var($to, FILTER_VALIDATE_EMAIL) || preg_match('/[\r\n,;]/', $to)) { $_SESSION['flash'] = 'Not sent: this lead has no valid email address.'; redirect(lead_url($id)); }
+      $isQ = $rows[0]['kind'] === 'question';
+      $hasMail = filter_var($to, FILTER_VALIDATE_EMAIL) && !preg_match('/[\r\n,;]/', $to);
+      if (!$hasMail && !$isQ) { $_SESSION['flash'] = 'Not sent: this lead has no valid email address.'; redirect(lead_url($id)); }
       if ($subject === '' || $body === '') { $_SESSION['reply_draft'][$id] = $body; $_SESSION['flash'] = 'Not sent: the subject and the message are both needed.'; redirect(lead_url($id)); }
-      $ok = send_reply($to, $subject, $body);
-      $db->prepare('INSERT INTO lead_replies (lead_id, ts, subject, body, ok) VALUES (?,?,?,?,?)')->execute([$id, time(), $subject, $body, $ok ? 1 : 0]);
+      // A chat question's reply is always saved for the chat window; it is emailed too when an address was left.
+      $ok = $hasMail ? send_reply($to, $subject, $body) : true;
+      $via = $isQ ? ($hasMail && $ok ? 'both' : 'chat') : 'email';
+      $db->prepare('INSERT INTO lead_replies (lead_id, ts, subject, body, ok, via) VALUES (?,?,?,?,?,?)')->execute([$id, time(), $subject, $body, $ok ? 1 : 0, $via]);
       if ($ok && !empty($_POST['mark'])) $db->prepare("UPDATE leads SET status = 'handled', handled_at = ? WHERE id = ? AND status = 'new'")->execute([time(), $id]);
-      if (!$ok) $_SESSION['reply_draft'][$id] = $body;
-      $_SESSION['flash'] = $ok ? 'Reply sent to ' . $to . '.' : 'The reply could NOT be sent. Your text is kept below; try again or use your own mail program.';
+      if (!$ok && !$isQ) $_SESSION['reply_draft'][$id] = $body;
+      $_SESSION['flash'] = $ok
+        ? ($isQ ? 'Reply posted to the chat window' . ($hasMail ? ' and emailed to ' . $to : '') . '.' : 'Reply sent to ' . $to . '.')
+        : ($isQ ? 'Reply posted to the chat window, but the email could NOT be sent.' : 'The reply could NOT be sent. Your text is kept below; try again or use your own mail program.');
       redirect(lead_url($id));
     }
     if (in_array($do, ['notes', 'handled'], true)) $db->prepare('UPDATE leads SET notes = ? WHERE id = ?')->execute([mb_substr((string) ($_POST['notes'] ?? ''), 0, 5000), $id]);
