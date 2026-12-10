@@ -1,1 +1,0 @@
-import{f as e,g as c}from"./index-BlgKo9vt.js";const a="6LecmjouAAAAAN0RpoYCj539uyzDkdGN8zHmNP-j",o=a,s="reviews",t=e({method:"POST"}).handler(c("1dcf5bbc1a1fb94f41d32e863f8f46544d98ff4ba1b7e42cd00ff94474b91636"));export{o as R,s as a,t as u};
