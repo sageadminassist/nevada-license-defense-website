@@ -28,6 +28,9 @@
       "path": "/about"
     },
     {
+      "path": "/privacy"
+    },
+    {
       "path": "/videos"
     },
     {
@@ -131,5 +134,5 @@
     }
   ],
   "host": "https://nevadalicensedefense.com",
-  "lastBuilt": "2026-12-09T00:25:42.223Z"
+  "lastBuilt": "2026-12-11T21:12:19.289Z"
 }
