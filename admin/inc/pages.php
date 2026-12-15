@@ -413,9 +413,10 @@ function page_settings(array $r) {
     . '<label class="block">Current password<input type="password" name="cur" required autocomplete="current-password"></label>'
     . '<label class="block">New password (at least ' . ADMIN_MIN_PASSWORD . ' characters)<input type="password" name="pw" required minlength="' . ADMIN_MIN_PASSWORD . '" autocomplete="new-password"></label>'
     . '<label class="block">New password again<input type="password" name="pw2" required minlength="' . ADMIN_MIN_PASSWORD . '" autocomplete="new-password"></label>'
-    . '<button class="btn" name="do" value="password">Change password</button><p class="note">Changing it signs out every other browser.</p></form></section>';
+    . '<button class="btn" name="do" value="password">Change password</button><p class="note">You are signed in as ' . h(admin_user()['name']) . ' (' . h(admin_user()['email']) . '). Changing your password signs out your other browsers.</p></form></section>';
 
-  echo '<section class="card"><h2>How long to keep data</h2><form method="post" action="?p=settings">' . csrf_field()
+  $owner = admin_is_owner();
+  if ($owner) echo '<section class="card"><h2>How long to keep data</h2><form method="post" action="?p=settings">' . csrf_field()
     . '<label class="block">Visitor statistics<select name="events">' . $opt([90 => '3 months', 180 => '6 months', 400 => '13 months (recommended)', 730 => '2 years', 0 => 'Keep forever'], $ev) . '</select></label>'
     . '<label class="block">Leads (form messages)<select name="leads">' . $opt([0 => 'Keep until I delete them (recommended)', 365 => '1 year', 730 => '2 years', 1825 => '5 years'], $ld) . '</select></label>'
     . '<button class="btn" name="do" value="retention">Save</button><p class="note">Older records are deleted automatically.</p></form></section>';
@@ -434,7 +435,45 @@ function page_settings(array $r) {
     . '<tr><th>Database size</th><td>' . (is_file($file) ? number_format(filesize($file) / 1048576, 2) . ' MB' : '–') . '</td></tr>'
     . '<tr><th>Server</th><td>PHP ' . h(PHP_VERSION) . ', SQLite ' . h(q_val('SELECT sqlite_version()')) . '</td></tr></table>'
     . '<p class="note">Privacy: no cookies, no IP addresses stored. Visitors are counted with an anonymous code that changes every day. Browsers that send “Do Not Track” or “Global Privacy Control” are not counted, and known bots are ignored.</p>'
-    . '<hr><form method="post" action="?p=settings" class="danger">' . csrf_field() . '<label><input type="checkbox" name="sure" value="1" required> Erase all visitor statistics (leads are kept)</label> <button class="btn small ghost" name="do" value="wipe">Erase statistics</button></form></section></div>';
+    . ($owner ? '<hr><form method="post" action="?p=settings" class="danger">' . csrf_field() . '<label><input type="checkbox" name="sure" value="1" required> Erase all visitor statistics (leads are kept)</label> <button class="btn small ghost" name="do" value="wipe">Erase statistics</button></form>' : '')
+    . '</section></div>';
+  layout_end();
+}
+
+/* ---------------- people (owners only) ---------------- */
+function page_people(array $r) {
+  layout_start('people', $r, false);
+  $me = (int) admin_user()['id'];
+  if (!empty($_SESSION['new_link'])) {
+    $l = $_SESSION['new_link'];
+    unset($_SESSION['new_link']);
+    $mail = 'mailto:' . rawurlencode($l['email']) . '?subject=' . rawurlencode('Your nevadalicensedefense.com admin sign-in')
+      . '&body=' . rawurlencode("Hi {$l['name']},\n\nOpen this link to choose your password for the nevadalicensedefense.com admin. It works once and expires in 7 days:\n\n{$l['url']}\n\nAfter that, sign in at https://nevadalicensedefense.com/admin with this email address.\n");
+    echo '<section class="linkbox"><h2>Setup link for ' . h($l['name']) . '</h2><p>Send this link to ' . h($l['name']) . ' (' . h($l['email']) . '). They open it and choose their own password. It works once, expires in 7 days, and is shown only this one time.</p>'
+      . '<input type="text" readonly value="' . h($l['url']) . '" aria-label="Setup link"><a class="btn small" href="' . h($mail) . '">Email it to ' . h($l['name']) . '</a></section>';
+  }
+  $body = '<table class="people"><thead><tr><th>Person</th><th>Access</th><th>Status</th><th>Actions</th></tr></thead><tbody>';
+  foreach (q_all("SELECT id, name, email, role, hash, invite, invite_exp, last_seen FROM users ORDER BY role = 'owner' DESC, name COLLATE NOCASE") as $u) {
+    $isOwner = $u['role'] === 'owner';
+    $status = $u['hash'] !== ''
+      ? 'Active<small>' . ((int) $u['last_seen'] ? 'Last signed in ' . h(when($u['last_seen'])) : 'Has not signed in yet') . '</small>'
+      : ($u['invite'] !== '' && (int) $u['invite_exp'] > time()
+        ? '<span class="badge wait">Waiting</span><small>Has not chosen a password yet. Link expires ' . h(when($u['invite_exp'])) . '</small>'
+        : '<span class="badge wait">Link expired</span><small>Create a new setup link</small>');
+    $idf = csrf_field() . '<input type="hidden" name="id" value="' . (int) $u['id'] . '">';
+    $acts = (int) $u['id'] === $me
+      ? '<span class="note">This is you</span>'
+      : '<div class="acts"><form method="post" action="?p=people">' . $idf . '<button class="btn small ghost" name="do" value="link">New setup link</button></form>'
+        . '<form method="post" action="?p=people">' . $idf . '<input type="hidden" name="role" value="' . ($isOwner ? 'member' : 'owner') . '"><button class="btn small ghost" name="do" value="role">' . ($isOwner ? 'Make member' : 'Make owner') . '</button></form>'
+        . '<details class="prem"><summary>Remove</summary><form method="post" action="?p=people" class="danger">' . $idf . '<label><input type="checkbox" name="sure" value="1" required> Remove ' . h($u['name']) . '</label> <button class="btn small ghost" name="do" value="remove">Remove</button></form></details></div>';
+    $body .= '<tr><td><b>' . h($u['name']) . '</b><small>' . h($u['email']) . '</small></td><td><span class="badge' . ($isOwner ? ' gold' : '') . '">' . ($isOwner ? 'Owner' : 'Member') . '</span></td><td>' . $status . '</td><td>' . $acts . '</td></tr>';
+  }
+  $body .= '</tbody></table>';
+  echo card('People who can sign in', $body, 'Owners can add and remove people and change data settings. Members can see and use everything else. “New setup link” is also how you help someone who forgot their password.');
+  echo card('Add a person', '<form method="post" action="?p=people" class="addperson" autocomplete="off">' . csrf_field()
+    . '<label>Name<input type="text" name="name" required maxlength="80"></label><label>Email<input type="email" name="email" required maxlength="160"></label>'
+    . '<label>Access<select name="role"><option value="member">Member</option><option value="owner">Owner</option></select></label>'
+    . '<button class="btn" name="do" value="add">Add and get setup link</button></form>', 'You get a one-time link to send them. They choose their own password; nobody else ever sees it.');
   layout_end();
 }
 
@@ -477,16 +516,49 @@ function handle_post($p) {
     $_SESSION['flash'] = in_array($do, ['handled', 'done'], true) ? 'Marked as handled.' : ($do === 'reopen' ? 'Marked as new.' : 'Notes saved.');
     redirect(lead_url($id));
   }
+  $me = admin_user();
+  if ($p === 'people' && admin_is_owner()) {
+    $id = (int) ($_POST['id'] ?? 0);
+    $rows = $id ? q_all('SELECT id, name, email, role FROM users WHERE id = ?', [$id]) : [];
+    $them = $rows ? $rows[0] : null;
+    $showLink = function ($u) { $_SESSION['new_link'] = ['name' => $u['name'], 'email' => $u['email'], 'url' => admin_new_invite($u['id'])]; };
+    if ($do === 'add') {
+      $name = trim(preg_replace('/\s+/', ' ', mb_substr((string) ($_POST['name'] ?? ''), 0, 80)));
+      $email = strtolower(trim(mb_substr((string) ($_POST['email'] ?? ''), 0, 160)));
+      $err = person_problem($name, $email);
+      if ($err) $_SESSION['flash'] = 'Not added: ' . $err;
+      elseif (q_val('SELECT id FROM users WHERE email = ?', [$email])) $_SESSION['flash'] = 'Not added: ' . $email . ' already has an account.';
+      else {
+        $db->prepare('INSERT INTO users (name, email, role, created) VALUES (?,?,?,?)')->execute([$name, $email, ($_POST['role'] ?? '') === 'owner' ? 'owner' : 'member', time()]);
+        $showLink(['id' => (int) q_val('SELECT id FROM users WHERE email = ?', [$email]), 'name' => $name, 'email' => $email]);
+      }
+    } elseif ($them && (int) $them['id'] === (int) $me['id']) {
+      $_SESSION['flash'] = 'You cannot change your own account here. Use Settings to change your password.';
+    } elseif ($them && $do === 'link') {
+      // Their old password stops working and they are signed out everywhere.
+      $db->prepare("UPDATE users SET hash = '', pwv = ? WHERE id = ?")->execute([bin2hex(random_bytes(8)), $id]);
+      $showLink($them);
+    } elseif ($them && $do === 'role') {
+      $role = ($_POST['role'] ?? '') === 'owner' ? 'owner' : 'member';
+      $db->prepare('UPDATE users SET role = ? WHERE id = ?')->execute([$role, $id]);
+      $_SESSION['flash'] = $them['name'] . ' is now ' . ($role === 'owner' ? 'an owner' : 'a member') . '.';
+    } elseif ($them && $do === 'remove' && !empty($_POST['sure'])) {
+      $db->prepare('DELETE FROM users WHERE id = ?')->execute([$id]);
+      $_SESSION['flash'] = $them['name'] . ' was removed and can no longer sign in.';
+    }
+    redirect('?p=people');
+  }
   if ($p === 'settings') {
+    if (in_array($do, ['retention', 'wipe'], true) && !admin_is_owner()) redirect('?p=settings');
     if ($do === 'password') {
       if (admin_locked()) { $_SESSION['flash'] = 'Too many wrong passwords. Try again in 15 minutes.'; redirect('?p=settings'); }
-      $ok = password_verify((string) ($_POST['cur'] ?? ''), (string) nld_setting('admin_hash'));
+      $ok = admin_check_login($me['email'], (string) ($_POST['cur'] ?? '')) === (int) $me['id'];
       if (!$ok) { admin_note_attempt(false); $_SESSION['flash'] = 'The current password is not correct. Nothing was changed.'; redirect('?p=settings'); }
       $err = password_problem((string) ($_POST['pw'] ?? ''), (string) ($_POST['pw2'] ?? ''));
       if ($err) { $_SESSION['flash'] = 'Password not changed. ' . $err; redirect('?p=settings'); }
-      admin_set_password((string) $_POST['pw']);
-      $flash = 'Password changed.';
-      admin_sign_in();
+      admin_set_user_password($me['id'], (string) $_POST['pw']);
+      $flash = 'Password changed. Your other browsers were signed out.';
+      admin_sign_in($me['id']);
       $_SESSION['flash'] = $flash;
     } elseif ($do === 'signature') {
       nld_set_setting('sig_name', trim(preg_replace('/\s+/', ' ', mb_substr((string) ($_POST['sig_name'] ?? ''), 0, 80))));

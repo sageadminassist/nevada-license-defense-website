@@ -204,3 +204,23 @@ body.auth { background: var(--blue); display: grid; place-items: center; min-hei
 /* chat questions: visitor still in the chat */
 .tag.live { background:#dcfce7; color:#166534; }
 .livebar { background:#dcfce7; border-left:4px solid #16a34a; color:#14532d; padding:10px 14px; border-radius:6px; margin:12px 0; }
+
+/* accounts */
+.side-who { margin: 0; padding: .8rem 1.25rem; color: rgba(255,255,255,.75); font-size: .88rem; border-top: 1px solid rgba(255,255,255,.12); }
+.side-who b { color: #fff; }
+.linkbox { background: #fff8e6; border: 1px solid #e6cf8f; border-radius: 10px; padding: 1rem 1.2rem; margin: 0 0 1rem; }
+.linkbox h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
+.linkbox input { display: block; width: 100%; padding: .55rem .7rem; font-family: ui-monospace, Menlo, monospace; font-size: .85rem; margin: .5rem 0 .7rem; }
+.people { width: 100%; border-collapse: collapse; }
+.people th, .people td { text-align: left; padding: .6rem .8rem .6rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.people th { color: var(--ink2); font-size: .85rem; }
+.people td small { display: block; color: var(--ink3); }
+.people form { display: inline; }
+.people .acts { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.badge { display: inline-block; padding: .1rem .55rem; border-radius: 999px; font-size: .78rem; font-weight: 700; background: #eef1f6; color: var(--blue); }
+.badge.gold { background: #fbf1d3; color: #7a5a00; }
+.badge.wait { background: #fdecea; color: #8a1c13; }
+.addperson { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: .8rem; align-items: end; }
+.addperson label { display: block; font-weight: 600; }
+.addperson input, .addperson select { display: block; width: 100%; margin-top: .25rem; padding: .5rem .6rem; }
+@media (max-width: 800px) { .addperson { grid-template-columns: 1fr; } }

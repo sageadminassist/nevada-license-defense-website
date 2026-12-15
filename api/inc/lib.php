@@ -44,6 +44,15 @@ function nld_db() {
 
 function nld_migrate(PDO $db) {
   $v = (int) $db->query('PRAGMA user_version')->fetchColumn();
+  if ($v < 4) {
+    // v4: one admin account per person instead of one shared password.
+    $db->exec('CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      role TEXT NOT NULL DEFAULT \'member\', hash TEXT NOT NULL DEFAULT \'\', pwv TEXT NOT NULL DEFAULT \'\',
+      invite TEXT NOT NULL DEFAULT \'\', invite_exp INTEGER NOT NULL DEFAULT 0,
+      created INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0)');
+    if ($v >= 3) $db->exec('PRAGMA user_version = 4');
+  }
   if ($v < 2) {
     // Replies sent to a lead from the admin inbox.
     $db->exec('CREATE TABLE IF NOT EXISTS lead_replies (

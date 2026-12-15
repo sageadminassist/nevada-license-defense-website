@@ -7,6 +7,7 @@ const ADMIN_IDLE_SECONDS = 7200;      // signed out after 2 hours without activi
 const ADMIN_MAX_FAILS    = 5;         // wrong passwords allowed per 15 minutes (per network address)
 const ADMIN_MAX_FAILS_ALL = 30;       // wrong passwords allowed per 15 minutes (everyone combined)
 const ADMIN_MIN_PASSWORD = 12;
+const ADMIN_INVITE_SECONDS = 604800;  // a setup link works once, for 7 days
 
 function h($s) { return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function n($v) { return number_format((float) $v); }
@@ -39,16 +40,32 @@ function admin_session_start() {
     session_regenerate_id(true);
   }
   if (!empty($_SESSION['admin'])) {
-    // Changing the password signs out every other browser.
-    if (!hash_equals((string) ($_SESSION['pwv'] ?? ''), (string) nld_setting('admin_pw_version', ''))) {
+    // The person was removed, or their password changed since this browser signed in.
+    $u = admin_user();
+    if (!$u || !hash_equals((string) ($_SESSION['pwv'] ?? ''), (string) $u['pwv'])) {
       $_SESSION = [];
       session_regenerate_id(true);
+      admin_user(true);
     } else {
       $_SESSION['seen'] = time();
     }
   }
 }
-function admin_logged_in() { return !empty($_SESSION['admin']); }
+function admin_logged_in() { return !empty($_SESSION['admin']) && admin_user(); }
+/** The signed-in person (id, name, email, role, pwv), or null. */
+function admin_user($forget = false) {
+  static $u = false;
+  if ($forget) { $u = false; return null; }
+  if ($u !== false) return $u;
+  $u = null;
+  $id = (int) ($_SESSION['uid'] ?? 0);
+  if ($id && nld_db()) {
+    $rows = q_all('SELECT id, name, email, role, pwv FROM users WHERE id = ?', [$id]);
+    if ($rows) $u = $rows[0];
+  }
+  return $u;
+}
+function admin_is_owner() { $u = admin_user(); return $u && $u['role'] === 'owner'; }
 
 function csrf_token() {
   if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(24));
@@ -79,13 +96,38 @@ function admin_note_attempt($ok) {
   nld_db()->prepare('INSERT INTO login_attempts (ts, who, ok) VALUES (?,?,?)')->execute([time(), admin_who(), $ok ? 1 : 0]);
   if ($ok) nld_db()->prepare('DELETE FROM login_attempts WHERE ok = 0 AND who = ?')->execute([admin_who()]);
 }
-function admin_sign_in() {
+function admin_sign_in($uid) {
   session_regenerate_id(true);
-  $_SESSION = ['admin' => 1, 'seen' => time(), 'pwv' => (string) nld_setting('admin_pw_version', ''), 'csrf' => bin2hex(random_bytes(24))];
+  $_SESSION = ['admin' => 1, 'uid' => (int) $uid, 'seen' => time(), 'pwv' => (string) q_val('SELECT pwv FROM users WHERE id = ?', [$uid]), 'csrf' => bin2hex(random_bytes(24))];
+  nld_db()->prepare('UPDATE users SET last_seen = ? WHERE id = ?')->execute([time(), $uid]);
+  admin_user(true);
 }
-function admin_set_password($pw) {
-  nld_set_setting('admin_hash', password_hash($pw, PASSWORD_DEFAULT));
-  nld_set_setting('admin_pw_version', bin2hex(random_bytes(8)));
+/** Sets a person's password. Every browser they were signed in on is signed out, and any setup link stops working. */
+function admin_set_user_password($uid, $pw) {
+  nld_db()->prepare("UPDATE users SET hash = ?, pwv = ?, invite = '', invite_exp = 0 WHERE id = ?")->execute([password_hash($pw, PASSWORD_DEFAULT), bin2hex(random_bytes(8)), $uid]);
+}
+/** A one-time setup link for a person. Only its hash is stored. */
+function admin_new_invite($uid) {
+  $token = bin2hex(random_bytes(32));
+  nld_db()->prepare('UPDATE users SET invite = ?, invite_exp = ? WHERE id = ?')->execute([hash('sha256', $token), time() + ADMIN_INVITE_SECONDS, $uid]);
+  $host = preg_replace('/[^a-z0-9.:\-]/i', '', (string) ($_SERVER['HTTP_HOST'] ?? 'nevadalicensedefense.com'));
+  return (is_https() ? 'https' : 'http') . '://' . $host . '/admin/?invite=' . $token;
+}
+function person_problem($name, $email) {
+  if (mb_strlen($name) < 2) return "Enter the person's name.";
+  if (!filter_var($email, FILTER_VALIDATE_EMAIL) || preg_match('/[\r\n,;]/', $email)) return 'Enter a valid email address.';
+  return '';
+}
+/** Checks an email and password; returns the person's id or 0. Takes about as long whether or not the email exists. */
+function admin_check_login($email, $pw) {
+  $rows = q_all('SELECT id, hash FROM users WHERE email = ?', [$email]);
+  if (!$rows || $rows[0]['hash'] === '') {
+    password_verify($pw, '$2y$10$abcdefghijklmnopqrstuuJ0kq2Hq7rWm8bN0m4yq1b8m3s1cXW6G');
+    return 0;
+  }
+  if (!password_verify($pw, (string) $rows[0]['hash'])) return 0;
+  if (password_needs_rehash((string) $rows[0]['hash'], PASSWORD_DEFAULT)) nld_db()->prepare('UPDATE users SET hash = ? WHERE id = ?')->execute([password_hash($pw, PASSWORD_DEFAULT), $rows[0]['id']]);
+  return (int) $rows[0]['id'];
 }
 function password_problem($pw, $again) {
   if (strlen($pw) < ADMIN_MIN_PASSWORD) return 'Use at least ' . ADMIN_MIN_PASSWORD . ' characters.';
@@ -268,14 +310,17 @@ const ADMIN_NAV = [
   'events'    => 'Calls & clicks',
   'faq'       => 'FAQ assistant',
   'search'    => 'Site searches',
+  'people'    => 'People',
   'settings'  => 'Settings',
 ];
+/** Pages only owners can open. */
+const ADMIN_OWNER_ONLY = ['people'];
 
 function page_head($title, $bodyClass = '') {
   admin_headers();
   echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
     . '<meta name="robots" content="noindex, nofollow, noarchive"><title>' . h($title) . ' · NLD Admin</title>'
-    . '<link rel="stylesheet" href="admin.css?v=1"></head><body class="' . h($bodyClass) . '">';
+    . '<link rel="stylesheet" href="admin.css?v=2"></head><body class="' . h($bodyClass) . '">';
 }
 function page_foot() { echo '</body></html>'; }
 
@@ -284,11 +329,12 @@ function layout_start($p, array $r, $showRange = true) {
   $new = (int) q_val("SELECT COUNT(*) FROM leads WHERE status = 'new'");
   echo '<div class="shell"><aside class="side"><a class="brand" href="?p=dashboard"><img src="/images/NEVADA%20LICENSE%20DEFENSE%20LOGO-WHITE-SVG.svg" alt="Nevada License Defense" width="180" height="88"><span>Admin</span></a><nav>';
   foreach (ADMIN_NAV as $k => $label) {
+    if (in_array($k, ADMIN_OWNER_ONLY, true) && !admin_is_owner()) continue;
     $keep = ['p' => $k, 'status' => null, 'q' => null, 'ev' => null, 'id' => null];
     echo '<a href="' . h(qs($keep)) . '"' . ($k === $p ? ' class="on" aria-current="page"' : '') . '>' . h($label)
       . ($k === 'leads' && $new ? ' <em>' . $new . ' new</em>' : '') . '</a>';
   }
-  echo '</nav><div class="side-foot"><a href="/" target="_blank" rel="noopener">View website ↗</a>'
+  echo '</nav><p class="side-who">Signed in as <b>' . h(admin_user()['name'] ?? '') . '</b></p><div class="side-foot"><a href="/" target="_blank" rel="noopener">View website ↗</a>'
     . '<form method="post" action="?p=logout">' . csrf_field() . '<button class="linkish">Sign out</button></form></div></aside><main class="main">';
   echo '<header class="top"><h1>' . h(ADMIN_NAV[$p] ?? 'Admin') . '</h1>';
   if ($showRange) {
