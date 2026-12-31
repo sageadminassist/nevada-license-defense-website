@@ -194,12 +194,12 @@ function page_search(array $r) {
 
 /* ---------------- leads ---------------- */
 function leads_table(array $rows) {
-  if (!$rows) return '<p class="empty">No leads yet. Every consultation or appointment form sent on the website appears here, and so does any chat question the assistant could not answer.</p>';
+  if (!$rows) return '<p class="empty">No leads yet. Every consultation or appointment form sent on the website appears here.</p>';
   $o = '<div class="scroll"><table class="t leads"><thead><tr><th>Received</th><th>Name</th><th>Type</th><th>Contact</th><th>License / board</th><th>Came from</th><th>Status</th></tr></thead><tbody>';
   foreach ($rows as $l) {
     $o .= '<tr class="' . ($l['status'] === 'new' ? 'isnew' : '') . '"><td class="nowrap">' . h(when($l['ts'])) . '</td>'
       . '<td><a class="strong" href="?p=leads&amp;id=' . (int) $l['id'] . '">' . h($l['name']) . '</a></td>'
-      . '<td>' . ($l['kind'] === 'appointment' ? 'Appointment' : ($l['kind'] === 'question' ? 'Chat question' : 'Consultation')) . '</td>'
+      . '<td>' . ($l['kind'] === 'appointment' ? 'Appointment' : 'Consultation') . '</td>'
       . '<td>' . h($l['phone']) . ($l['phone'] && $l['email'] ? '<br>' : '') . h($l['email']) . '</td>'
       . '<td>' . h($l['license']) . '</td><td>' . h($l['source'] ?: 'Unknown') . '</td>'
       . '<td><span class="tag ' . ($l['status'] === 'new' ? 'new' : 'ok') . '">' . ($l['status'] === 'new' ? '● New' : '✓ Handled') . '</span>'
@@ -219,9 +219,7 @@ function leads_filter() {
   }
   return [$where, $args, $status, $q];
 }
-function lead_kind(array $l) { return $l['kind'] === 'appointment' ? 'Appointment request' : ($l['kind'] === 'question' ? 'Chat question the assistant could not answer' : 'Free consultation request'); }
-/** True while the visitor's chat window has checked in during the last 45 seconds. */
-function chat_open(array $l) { return $l['kind'] === 'question' && (int) ($l['chat_seen'] ?? 0) > time() - 45; }
+function lead_kind(array $l) { return $l['kind'] === 'appointment' ? 'Appointment request' : 'Free consultation request'; }
 function lead_short_when($ts) { return date('Y-m-d', (int) $ts) === date('Y-m-d') ? date('g:i a', (int) $ts) : date(date('Y', (int) $ts) === date('Y') ? 'M j' : 'M j, Y', (int) $ts); }
 function lead_url($id, $p = 'leads') {
   $pg = max(1, (int) ($_GET['pg'] ?? 1));
@@ -299,7 +297,6 @@ function page_leads(array $r) {
       . '<span class="mi-top"><b>' . h($l['name']) . '</b><time>' . h(lead_short_when($l['ts'])) . '</time></span>'
       . '<span class="mi-sub">' . h(lead_kind($l) . ($l['license'] !== '' ? ' · ' . $l['license'] : '')) . '</span>'
       . '<span class="mi-snip">' . h($snip !== '' ? mb_substr($snip, 0, 140) : 'No message written') . '</span>'
-      . (chat_open($l) ? '<span class="tag live">● Chat open now</span>' : '')
       . ($l['mail_ok'] ? '' : '<span class="tag bad">✕ Not emailed to office</span>') . '</a>';
   }
   echo '</div><div class="mfoot">';
@@ -326,17 +323,11 @@ function page_leads(array $r) {
       . ($l['email'] !== '' && $l['phone'] !== '' ? ' · ' : '') . ($l['phone'] !== '' ? '<a href="tel:' . h($tel) . '">' . h($l['phone']) . '</a>' : '') . '</p></div>'
       . '<time>' . h(when($l['ts'])) . ' Pacific</time></header>';
     echo '<div class="ractions">'
-      . ($l['email'] !== '' || $l['kind'] === 'question' ? '<a class="btn small" href="#reply">' . ($l['kind'] === 'question' ? 'Reply' : 'Reply by email') . '</a>' : '')
+      . ($l['email'] !== '' ? '<a class="btn small" href="#reply">Reply by email</a>' : '')
       . ($l['phone'] !== '' ? '<a class="btn small ghost" href="tel:' . h($tel) . '">Call ' . h($l['phone']) . '</a>' : '')
       . '<form method="post" action="' . $act . '">' . csrf_field()
       . ($l['status'] === 'new' ? '<button class="btn small gold" name="do" value="done">Mark handled</button>' : '<button class="btn small ghost" name="do" value="reopen">Mark as new again</button>') . '</form></div>';
     if (!$l['mail_ok']) echo '<p class="warn">The notification email for this request could not be sent to the office. This copy is the only one.</p>';
-    if ($l['kind'] === 'question') {
-      echo chat_open($l)
-        ? '<p class="livebar"><b>● The visitor still has the chat open.</b> A reply sent now appears in their chat window within about 15 seconds.</p>'
-        : '<p class="note">The visitor\'s chat window is closed' . ((int) ($l['chat_seen'] ?? 0) ? ' (last seen ' . h(when($l['chat_seen'])) . ')' : '') . '. '
-          . ($l['email'] !== '' ? 'A reply goes to their email.' : 'They left no email address, so a reply is unlikely to reach them.') . '</p>';
-    }
     echo '<div class="rbody">' . ($l['message'] !== '' ? nl2br(h($l['message'])) : '<em>No message written.</em>') . '</div>';
     echo '<dl class="rkv">'
       . ($l['kind'] === 'appointment' ? $kv('Preferred time', h($l['pref_when'] ?: '–')) : '')
@@ -347,28 +338,22 @@ function page_leads(array $r) {
       . ($l['handled_at'] ? $kv('Handled on', h(when($l['handled_at']))) : '') . '</dl>';
     $replies = q_all('SELECT * FROM lead_replies WHERE lead_id = ? ORDER BY id', [$lid]);
     foreach ($replies as $rp) {
-      $via = (string) ($rp['via'] ?? 'email');
-      $where = $via === 'chat' ? 'to the chat window' : ($via === 'both' ? 'to the chat window and to ' . h($l['email']) : 'to ' . h($l['email']));
-      echo '<div class="rsent' . ($rp['ok'] ? '' : ' failed') . '"><p class="rsent-h"><b>' . ($rp['ok'] ? 'Reply sent' : '✕ Email could NOT be sent') . '</b> ' . $where . ' · ' . h(when($rp['ts'])) . '</p>'
+      echo '<div class="rsent' . ($rp['ok'] ? '' : ' failed') . '"><p class="rsent-h"><b>' . ($rp['ok'] ? 'Reply sent' : '✕ Reply could NOT be sent') . '</b> to ' . h($l['email']) . ' · ' . h(when($rp['ts'])) . '</p>'
         . '<p class="rsent-s">' . h($rp['subject']) . '</p><div class="rsent-b">' . nl2br(h($rp['body'])) . '</div></div>';
     }
-    if ($l['email'] !== '' || $l['kind'] === 'question') {
-      $isQ = $l['kind'] === 'question';
+    if ($l['email'] !== '') {
       $draft = (string) ($_SESSION['reply_draft'][$lid] ?? '');
       unset($_SESSION['reply_draft'][$lid]);
-      if ($draft === '') $draft = $isQ ? '' : 'Hello ' . $first . ",\n\n";
+      if ($draft === '') $draft = 'Hello ' . $first . ",\n\n";
       echo '<form method="post" action="' . $act . '" class="rreply" id="reply">' . csrf_field()
-        . '<h3>' . ($replies ? 'Send another reply' : ($isQ ? 'Reply to this question' : 'Reply by email')) . '</h3>'
-        . ($isQ ? '<p class="note">Your reply is shown in the visitor\'s chat window' . (chat_open($l) ? ', which is open now' : ' if they open it again today') . '. Keep it to general information: the chat is not a private attorney-client channel.</p>' : '')
-        . ($l['email'] !== ''
-          ? '<p class="note">' . ($isQ ? 'It is also emailed' : 'Sent') . ' from info@nevadalicensedefense.com to <b>' . h($l['email']) . '</b>. Their answer goes to the office mailbox, and the office mailbox gets a copy of what you send.</p>'
-          : '<p class="note">No email address was left, so nothing is emailed.</p>')
-        . '<label class="block">Subject<input type="text" name="subject" maxlength="150" required value="' . ($isQ ? 'Your question to Nevada License Defense' : 'Your request to Nevada License Defense') . '"></label>'
+        . '<h3>' . ($replies ? 'Send another reply' : 'Reply by email') . '</h3>'
+        . '<p class="note">Sent from info@nevadalicensedefense.com to <b>' . h($l['email']) . '</b>. Their answer goes to the office mailbox, and the office mailbox gets a copy of what you send.</p>'
+        . '<label class="block">Subject<input type="text" name="subject" maxlength="150" required value="Your request to Nevada License Defense"></label>'
         . '<label class="block">Message<textarea name="body" rows="9" maxlength="10000" required>' . h($draft) . '</textarea></label>'
-        . ($l['email'] === '' ? '' : '<div class="sigprev"><p class="note">This signature is added under ' . ($isQ ? 'the emailed copy' : 'your message') . ' automatically. <a href="?p=settings#signature">Change the name on it</a></p><div class="sigbox">' . sig_html() . '</div></div>')
+        . '<div class="sigprev"><p class="note">This signature is added under your message automatically. <a href="?p=settings#signature">Change the name on it</a></p><div class="sigbox">' . sig_html() . '</div></div>'
         . '<div class="row"><button class="btn" name="do" value="reply">Send reply</button>'
         . ($l['status'] === 'new' ? '<label class="chk"><input type="checkbox" name="mark" value="1" checked> Mark handled after sending</label>' : '')
-        . ($l['email'] !== '' ? '<a class="small" href="' . h($mailto) . '">Use my own mail program instead</a>' : '') . '</div></form>';
+        . '<a class="small" href="' . h($mailto) . '">Use my own mail program instead</a></div></form>';
     }
     echo '<form method="post" action="' . $act . '" class="rnotes">' . csrf_field()
       . '<label class="block">Private notes (only visible here)<textarea name="notes" rows="4" maxlength="5000">' . h($l['notes']) . '</textarea></label>'
@@ -413,10 +398,9 @@ function page_settings(array $r) {
     . '<label class="block">Current password<input type="password" name="cur" required autocomplete="current-password"></label>'
     . '<label class="block">New password (at least ' . ADMIN_MIN_PASSWORD . ' characters)<input type="password" name="pw" required minlength="' . ADMIN_MIN_PASSWORD . '" autocomplete="new-password"></label>'
     . '<label class="block">New password again<input type="password" name="pw2" required minlength="' . ADMIN_MIN_PASSWORD . '" autocomplete="new-password"></label>'
-    . '<button class="btn" name="do" value="password">Change password</button><p class="note">You are signed in as ' . h(admin_user()['name']) . ' (' . h(admin_user()['email']) . '). Changing your password signs out your other browsers.</p></form></section>';
+    . '<button class="btn" name="do" value="password">Change password</button><p class="note">Changing it signs out every other browser.</p></form></section>';
 
-  $owner = admin_is_owner();
-  if ($owner) echo '<section class="card"><h2>How long to keep data</h2><form method="post" action="?p=settings">' . csrf_field()
+  echo '<section class="card"><h2>How long to keep data</h2><form method="post" action="?p=settings">' . csrf_field()
     . '<label class="block">Visitor statistics<select name="events">' . $opt([90 => '3 months', 180 => '6 months', 400 => '13 months (recommended)', 730 => '2 years', 0 => 'Keep forever'], $ev) . '</select></label>'
     . '<label class="block">Leads (form messages)<select name="leads">' . $opt([0 => 'Keep until I delete them (recommended)', 365 => '1 year', 730 => '2 years', 1825 => '5 years'], $ld) . '</select></label>'
     . '<button class="btn" name="do" value="retention">Save</button><p class="note">Older records are deleted automatically.</p></form></section>';
@@ -435,45 +419,7 @@ function page_settings(array $r) {
     . '<tr><th>Database size</th><td>' . (is_file($file) ? number_format(filesize($file) / 1048576, 2) . ' MB' : '–') . '</td></tr>'
     . '<tr><th>Server</th><td>PHP ' . h(PHP_VERSION) . ', SQLite ' . h(q_val('SELECT sqlite_version()')) . '</td></tr></table>'
     . '<p class="note">Privacy: no cookies, no IP addresses stored. Visitors are counted with an anonymous code that changes every day. Browsers that send “Do Not Track” or “Global Privacy Control” are not counted, and known bots are ignored.</p>'
-    . ($owner ? '<hr><form method="post" action="?p=settings" class="danger">' . csrf_field() . '<label><input type="checkbox" name="sure" value="1" required> Erase all visitor statistics (leads are kept)</label> <button class="btn small ghost" name="do" value="wipe">Erase statistics</button></form>' : '')
-    . '</section></div>';
-  layout_end();
-}
-
-/* ---------------- people (owners only) ---------------- */
-function page_people(array $r) {
-  layout_start('people', $r, false);
-  $me = (int) admin_user()['id'];
-  if (!empty($_SESSION['new_link'])) {
-    $l = $_SESSION['new_link'];
-    unset($_SESSION['new_link']);
-    $mail = 'mailto:' . rawurlencode($l['email']) . '?subject=' . rawurlencode('Your nevadalicensedefense.com admin sign-in')
-      . '&body=' . rawurlencode("Hi {$l['name']},\n\nOpen this link to choose your password for the nevadalicensedefense.com admin. It works once and expires in 7 days:\n\n{$l['url']}\n\nAfter that, sign in at https://nevadalicensedefense.com/admin with this email address.\n");
-    echo '<section class="linkbox"><h2>Setup link for ' . h($l['name']) . '</h2><p>Send this link to ' . h($l['name']) . ' (' . h($l['email']) . '). They open it and choose their own password. It works once, expires in 7 days, and is shown only this one time.</p>'
-      . '<input type="text" readonly value="' . h($l['url']) . '" aria-label="Setup link"><a class="btn small" href="' . h($mail) . '">Email it to ' . h($l['name']) . '</a></section>';
-  }
-  $body = '<table class="people"><thead><tr><th>Person</th><th>Access</th><th>Status</th><th>Actions</th></tr></thead><tbody>';
-  foreach (q_all("SELECT id, name, email, role, hash, invite, invite_exp, last_seen FROM users ORDER BY role = 'owner' DESC, name COLLATE NOCASE") as $u) {
-    $isOwner = $u['role'] === 'owner';
-    $status = $u['hash'] !== ''
-      ? 'Active<small>' . ((int) $u['last_seen'] ? 'Last signed in ' . h(when($u['last_seen'])) : 'Has not signed in yet') . '</small>'
-      : ($u['invite'] !== '' && (int) $u['invite_exp'] > time()
-        ? '<span class="badge wait">Waiting</span><small>Has not chosen a password yet. Link expires ' . h(when($u['invite_exp'])) . '</small>'
-        : '<span class="badge wait">Link expired</span><small>Create a new setup link</small>');
-    $idf = csrf_field() . '<input type="hidden" name="id" value="' . (int) $u['id'] . '">';
-    $acts = (int) $u['id'] === $me
-      ? '<span class="note">This is you</span>'
-      : '<div class="acts"><form method="post" action="?p=people">' . $idf . '<button class="btn small ghost" name="do" value="link">New setup link</button></form>'
-        . '<form method="post" action="?p=people">' . $idf . '<input type="hidden" name="role" value="' . ($isOwner ? 'member' : 'owner') . '"><button class="btn small ghost" name="do" value="role">' . ($isOwner ? 'Make member' : 'Make owner') . '</button></form>'
-        . '<details class="prem"><summary>Remove</summary><form method="post" action="?p=people" class="danger">' . $idf . '<label><input type="checkbox" name="sure" value="1" required> Remove ' . h($u['name']) . '</label> <button class="btn small ghost" name="do" value="remove">Remove</button></form></details></div>';
-    $body .= '<tr><td><b>' . h($u['name']) . '</b><small>' . h($u['email']) . '</small></td><td><span class="badge' . ($isOwner ? ' gold' : '') . '">' . ($isOwner ? 'Owner' : 'Member') . '</span></td><td>' . $status . '</td><td>' . $acts . '</td></tr>';
-  }
-  $body .= '</tbody></table>';
-  echo card('People who can sign in', $body, 'Owners can add and remove people and change data settings. Members can see and use everything else. “New setup link” is also how you help someone who forgot their password.');
-  echo card('Add a person', '<form method="post" action="?p=people" class="addperson" autocomplete="off">' . csrf_field()
-    . '<label>Name<input type="text" name="name" required maxlength="80"></label><label>Email<input type="email" name="email" required maxlength="160"></label>'
-    . '<label>Access<select name="role"><option value="member">Member</option><option value="owner">Owner</option></select></label>'
-    . '<button class="btn" name="do" value="add">Add and get setup link</button></form>', 'You get a one-time link to send them. They choose their own password; nobody else ever sees it.');
+    . '<hr><form method="post" action="?p=settings" class="danger">' . csrf_field() . '<label><input type="checkbox" name="sure" value="1" required> Erase all visitor statistics (leads are kept)</label> <button class="btn small ghost" name="do" value="wipe">Erase statistics</button></form></section></div>';
   layout_end();
 }
 
@@ -495,19 +441,13 @@ function handle_post($p) {
       $to = trim((string) $rows[0]['email']);
       $subject = trim(preg_replace('/[\r\n]+/', ' ', mb_substr((string) ($_POST['subject'] ?? ''), 0, 150)));
       $body = trim(str_replace(["\r\n", "\r"], "\n", mb_substr((string) ($_POST['body'] ?? ''), 0, 10000)));
-      $isQ = $rows[0]['kind'] === 'question';
-      $hasMail = filter_var($to, FILTER_VALIDATE_EMAIL) && !preg_match('/[\r\n,;]/', $to);
-      if (!$hasMail && !$isQ) { $_SESSION['flash'] = 'Not sent: this lead has no valid email address.'; redirect(lead_url($id)); }
+      if (!filter_var($to, FILTER_VALIDATE_EMAIL) || preg_match('/[\r\n,;]/', $to)) { $_SESSION['flash'] = 'Not sent: this lead has no valid email address.'; redirect(lead_url($id)); }
       if ($subject === '' || $body === '') { $_SESSION['reply_draft'][$id] = $body; $_SESSION['flash'] = 'Not sent: the subject and the message are both needed.'; redirect(lead_url($id)); }
-      // A chat question's reply is always saved for the chat window; it is emailed too when an address was left.
-      $ok = $hasMail ? send_reply($to, $subject, $body) : true;
-      $via = $isQ ? ($hasMail && $ok ? 'both' : 'chat') : 'email';
-      $db->prepare('INSERT INTO lead_replies (lead_id, ts, subject, body, ok, via) VALUES (?,?,?,?,?,?)')->execute([$id, time(), $subject, $body, $ok ? 1 : 0, $via]);
+      $ok = send_reply($to, $subject, $body);
+      $db->prepare('INSERT INTO lead_replies (lead_id, ts, subject, body, ok) VALUES (?,?,?,?,?)')->execute([$id, time(), $subject, $body, $ok ? 1 : 0]);
       if ($ok && !empty($_POST['mark'])) $db->prepare("UPDATE leads SET status = 'handled', handled_at = ? WHERE id = ? AND status = 'new'")->execute([time(), $id]);
-      if (!$ok && !$isQ) $_SESSION['reply_draft'][$id] = $body;
-      $_SESSION['flash'] = $ok
-        ? ($isQ ? 'Reply posted to the chat window' . ($hasMail ? ' and emailed to ' . $to : '') . '.' : 'Reply sent to ' . $to . '.')
-        : ($isQ ? 'Reply posted to the chat window, but the email could NOT be sent.' : 'The reply could NOT be sent. Your text is kept below; try again or use your own mail program.');
+      if (!$ok) $_SESSION['reply_draft'][$id] = $body;
+      $_SESSION['flash'] = $ok ? 'Reply sent to ' . $to . '.' : 'The reply could NOT be sent. Your text is kept below; try again or use your own mail program.';
       redirect(lead_url($id));
     }
     if (in_array($do, ['notes', 'handled'], true)) $db->prepare('UPDATE leads SET notes = ? WHERE id = ?')->execute([mb_substr((string) ($_POST['notes'] ?? ''), 0, 5000), $id]);
@@ -516,49 +456,16 @@ function handle_post($p) {
     $_SESSION['flash'] = in_array($do, ['handled', 'done'], true) ? 'Marked as handled.' : ($do === 'reopen' ? 'Marked as new.' : 'Notes saved.');
     redirect(lead_url($id));
   }
-  $me = admin_user();
-  if ($p === 'people' && admin_is_owner()) {
-    $id = (int) ($_POST['id'] ?? 0);
-    $rows = $id ? q_all('SELECT id, name, email, role FROM users WHERE id = ?', [$id]) : [];
-    $them = $rows ? $rows[0] : null;
-    $showLink = function ($u) { $_SESSION['new_link'] = ['name' => $u['name'], 'email' => $u['email'], 'url' => admin_new_invite($u['id'])]; };
-    if ($do === 'add') {
-      $name = trim(preg_replace('/\s+/', ' ', mb_substr((string) ($_POST['name'] ?? ''), 0, 80)));
-      $email = strtolower(trim(mb_substr((string) ($_POST['email'] ?? ''), 0, 160)));
-      $err = person_problem($name, $email);
-      if ($err) $_SESSION['flash'] = 'Not added: ' . $err;
-      elseif (q_val('SELECT id FROM users WHERE email = ?', [$email])) $_SESSION['flash'] = 'Not added: ' . $email . ' already has an account.';
-      else {
-        $db->prepare('INSERT INTO users (name, email, role, created) VALUES (?,?,?,?)')->execute([$name, $email, ($_POST['role'] ?? '') === 'owner' ? 'owner' : 'member', time()]);
-        $showLink(['id' => (int) q_val('SELECT id FROM users WHERE email = ?', [$email]), 'name' => $name, 'email' => $email]);
-      }
-    } elseif ($them && (int) $them['id'] === (int) $me['id']) {
-      $_SESSION['flash'] = 'You cannot change your own account here. Use Settings to change your password.';
-    } elseif ($them && $do === 'link') {
-      // Their old password stops working and they are signed out everywhere.
-      $db->prepare("UPDATE users SET hash = '', pwv = ? WHERE id = ?")->execute([bin2hex(random_bytes(8)), $id]);
-      $showLink($them);
-    } elseif ($them && $do === 'role') {
-      $role = ($_POST['role'] ?? '') === 'owner' ? 'owner' : 'member';
-      $db->prepare('UPDATE users SET role = ? WHERE id = ?')->execute([$role, $id]);
-      $_SESSION['flash'] = $them['name'] . ' is now ' . ($role === 'owner' ? 'an owner' : 'a member') . '.';
-    } elseif ($them && $do === 'remove' && !empty($_POST['sure'])) {
-      $db->prepare('DELETE FROM users WHERE id = ?')->execute([$id]);
-      $_SESSION['flash'] = $them['name'] . ' was removed and can no longer sign in.';
-    }
-    redirect('?p=people');
-  }
   if ($p === 'settings') {
-    if (in_array($do, ['retention', 'wipe'], true) && !admin_is_owner()) redirect('?p=settings');
     if ($do === 'password') {
       if (admin_locked()) { $_SESSION['flash'] = 'Too many wrong passwords. Try again in 15 minutes.'; redirect('?p=settings'); }
-      $ok = admin_check_login($me['email'], (string) ($_POST['cur'] ?? '')) === (int) $me['id'];
+      $ok = password_verify((string) ($_POST['cur'] ?? ''), (string) nld_setting('admin_hash'));
       if (!$ok) { admin_note_attempt(false); $_SESSION['flash'] = 'The current password is not correct. Nothing was changed.'; redirect('?p=settings'); }
       $err = password_problem((string) ($_POST['pw'] ?? ''), (string) ($_POST['pw2'] ?? ''));
       if ($err) { $_SESSION['flash'] = 'Password not changed. ' . $err; redirect('?p=settings'); }
-      admin_set_user_password($me['id'], (string) $_POST['pw']);
-      $flash = 'Password changed. Your other browsers were signed out.';
-      admin_sign_in($me['id']);
+      admin_set_password((string) $_POST['pw']);
+      $flash = 'Password changed.';
+      admin_sign_in();
       $_SESSION['flash'] = $flash;
     } elseif ($do === 'signature') {
       nld_set_setting('sig_name', trim(preg_replace('/\s+/', ' ', mb_substr((string) ($_POST['sig_name'] ?? ''), 0, 80))));
